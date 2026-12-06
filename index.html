@@ -708,46 +708,68 @@ async function mailTextPreview(){
 }
 
 /* ===== テキスト本文 → HTML（記事はカードに） ===== */
-function mailArtCardHtml(a, url){
+function mailArtCardHtml(a, url, layout, sum){
+  layout = layout || 'card';
   var thumb = a.thumbnail || a.image || '';
   var cat = artCat ? artCat(a) : '';
   var dt = '';
   try { dt = artDate(a).toLocaleDateString('ja-JP', { year:'numeric', month:'long', day:'numeric' }); } catch (e) {}
   var meta = [cat, dt].filter(Boolean).join('　・　');
   var font = "font-family:'Noto Sans JP',sans-serif";
-  var head = thumb ? '<img src="' + escAttr(thumb) + '" alt="' + escAttr(a.title || '') + '" width="520" style="width:100%;max-width:520px;height:auto;display:block;border:0;border-radius:13px 13px 0 0" />' : '';
+  var desc = '';
+  if (sum && sum !== '0' && typeof artPlain === 'function') {
+    var t = artPlain(a);
+    var n = sum === 'full' ? 200 : parseInt(sum, 10) || 80;
+    if (t) desc = t.length > n ? t.slice(0, n) + '…' : t;
+  }
+  var wrapOpen = '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0;border-collapse:separate;width:100%;max-width:560px"><tr><td style="border:1px solid #e6e9ed;border-radius:14px;overflow:hidden;background:#ffffff">';
+  var wrapClose = '</td></tr></table>';
+  var linkOpen = '<a href="' + escAttr(url) + '" style="text-decoration:none;color:#16201a;display:block">';
+
+  if (layout === 'row') {
+    var left = '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
+      + '<td width="146" valign="middle" align="center" style="width:146px;background:#f6f8f7;padding:12px">'
+      + (thumb ? '<img src="' + escAttr(thumb) + '" alt="' + escAttr(a.title || '') + '" width="122" style="width:122px;height:auto;display:block;border:0;border-radius:8px" />' : '')
+      + '</td>'
+      + '<td valign="middle" style="padding:14px 16px 14px 14px">'
+      + '<div style="font-size:11px;font-weight:700;color:#1f6f52;letter-spacing:.04em;margin-bottom:6px;' + font + '">🔗 ' + escapeHtml(cat || '関連記事') + '</div>'
+      + '<div style="font-size:15.5px;font-weight:700;line-height:1.65;color:#16201a;' + font + '">' + escapeHtml(a.title || '') + '</div>'
+      + (desc ? '<div style="font-size:12px;color:#6b7280;line-height:1.75;margin-top:8px;' + font + '">' + escapeHtml(desc) + '</div>' : '')
+      + '</td></tr></table>';
+    return wrapOpen + linkOpen + left + '</a>' + wrapClose;
+  }
+
+  var head = '';
+  if (layout === 'card' && thumb) {
+    head = '<img src="' + escAttr(thumb) + '" alt="' + escAttr(a.title || '') + '" width="520" style="width:100%;max-width:560px;height:auto;display:block;border:0" />';
+  }
   var title = '<div style="padding:18px 18px 0;font-size:17px;font-weight:700;line-height:1.65;color:#16201a;letter-spacing:.01em;' + font + '">' + escapeHtml(a.title || '') + '</div>';
+  var descHtml = desc ? '<div style="padding:8px 18px 0;font-size:12.5px;color:#6b7280;line-height:1.8;' + font + '">' + escapeHtml(desc) + '</div>' : '';
   var foot = '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
     + '<td style="padding:10px 18px 16px;font-size:11px;color:#78838f;' + font + '">' + escapeHtml(meta) + '</td>'
     + '<td align="right" style="padding:10px 18px 16px;font-size:12.5px;font-weight:700;color:#1f6f52;white-space:nowrap;' + font + '">記事を読む →</td>'
     + '</tr></table>';
-  return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0;border-collapse:separate;width:100%;max-width:520px">'
-    + '<tr><td style="border:1px solid #e6e9ed;border-radius:14px;overflow:hidden;background:#ffffff">'
-    + '<a href="' + escAttr(url) + '" style="text-decoration:none;color:#16201a;display:block">'
-    + head + title + foot
-    + '</a></td></tr></table>';
+  return wrapOpen + linkOpen + head + title + descHtml + foot + '</a>' + wrapClose;
 }
+
 function mailTextToHtml(text){
   text = String(text || '');
   var esc = escapeHtml(text);
   // 記事の「📰 タイトル\nURL」ブロックをカードに置き換える
-  (MAIL.artInserts || []).forEach(function (ins) {
-    var a = null;
-    for (var i = 0; i < ART.list.length; i++) { if (ART.list[i].id === ins.id) { a = ART.list[i]; break; } }
-    if (!a) return;
+  (MAIL.artInserts || []).forEach(function (ins, idx) {
     var plain = '📰 ' + (ins.title || '') + '\n' + ins.url;
     var escPlain = escapeHtml(plain);
     if (esc.indexOf(escPlain) < 0) return;
-    esc = esc.replace(escPlain, '\u0000CARD' + ins.id + '\u0000');
+    esc = esc.replace(escPlain, '\u0000CARD' + idx + '\u0000');
   });
   var paras = esc.split(/\n{2,}/).map(function (blk) {
     var inner = blk.split('\n').map(function (line) {
-      var m = line.match(/^\u0000CARD(.+)\u0000$/);
+      var m = line.match(/^\u0000CARD(\d+)\u0000$/);
       if (m) {
+        var ins2 = (MAIL.artInserts || [])[parseInt(m[1], 10)] || {};
         var a2 = null;
-        for (var k = 0; k < ART.list.length; k++) { if (ART.list[k].id === m[1]) { a2 = ART.list[k]; break; } }
-        var ins2 = (MAIL.artInserts || []).filter(function (x) { return x.id === m[1]; })[0] || {};
-        return a2 ? mailArtCardHtml(a2, ins2.url || artUrl(a2)) : '';
+        for (var k = 0; k < ART.list.length; k++) { if (ART.list[k].id === ins2.id) { a2 = ART.list[k]; break; } }
+        return a2 ? mailArtCardHtml(a2, ins2.url || artUrl(a2), ins2.layout, ins2.sum) : '';
       }
       return line.replace(/\u0000CARD[^\u0000]*\u0000/g, '');
     }).join('<br />');
@@ -1059,9 +1081,11 @@ function artPickerApply() {
   if (!ART.ids.length) { toast('記事を1つ以上選んでください', 'warn'); return; }
   if (ART.textMode) {
     var byId = {}; ART.list.forEach(function (a) { byId[a.id] = a; });
+    var lay = (document.getElementById('ap-layout') || {}).value || 'card';
+    var sm = (document.getElementById('ap-sum') || {}).value || '80';
     var txt = ART.ids.map(function (id) {
       var a = byId[id]; if (!a) return '';
-      MAIL.artInserts.push({ id: a.id, title: a.title || '', url: artUrl(a) });
+      MAIL.artInserts.push({ id: a.id, title: a.title || '', url: artUrl(a), layout: lay, sum: sm });
       return '📰 ' + (a.title || '') + '\n' + artUrl(a);
     }).filter(Boolean).join('\n\n');
     ART.textMode = false;
