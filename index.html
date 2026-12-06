@@ -147,7 +147,14 @@
       .ml-back{display:inline-flex;margin-bottom:.8rem}
       .sbox input{width:130px}
     }
-  </style>
+  
+  .sugwrap{position:relative}
+  .sugbox{display:none;position:absolute;left:0;right:0;top:100%;margin-top:3px;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 26px rgba(0,0,0,.14);z-index:60;max-height:230px;overflow:auto}
+  .sugbox.on{display:block}
+  .sugbox .sug{padding:.45rem .7rem;font-size:.82rem;cursor:pointer;display:flex;justify-content:space-between;gap:.6rem;align-items:center}
+  .sugbox .sug:hover,.sugbox .sug.sel{background:#eef6f1}
+  .sugbox .sug small{color:var(--muted);font-size:.72rem}
+</style>
 </head>
 <body>
 
@@ -215,15 +222,16 @@
   <div class="mbox" style="max-width:640px;max-height:92vh;overflow-y:auto">
     <h3 id="mc-title">✏️ メール作成</h3>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">差出人</label><select id="mc-from" class="fselect"></select></div>
-    <div class="frow" style="margin-bottom:.6rem"><label class="flabel">宛先 <span class="req">*</span></label><input id="mc-to" class="finput" type="text" placeholder="カンマ区切りで複数可" /></div>
-    <div class="frow" style="margin-bottom:.6rem"><label class="flabel">Cc</label><input id="mc-cc" class="finput" type="text" /></div>
-    <div class="frow" style="margin-bottom:.6rem"><label class="flabel">Bcc</label><input id="mc-bcc" class="finput" type="text" /></div>
+    <div class="frow" style="margin-bottom:.6rem"><label class="flabel">宛先 <span class="req">*</span></label><div class="sugwrap"><input id="mc-to" class="finput" type="text" placeholder="カンマ区切りで複数可" autocomplete="off" /><div id="mc-to-sug" class="sugbox"></div></div><span class="fhint">1文字で候補が出ます（過去のやりとりから）</span></div>
+    <div class="frow" style="margin-bottom:.6rem"><label class="flabel">Cc</label><div class="sugwrap"><input id="mc-cc" class="finput" type="text" autocomplete="off" /><div id="mc-cc-sug" class="sugbox"></div></div></div>
+    <div class="frow" style="margin-bottom:.6rem"><label class="flabel">Bcc</label><div class="sugwrap"><input id="mc-bcc" class="finput" type="text" autocomplete="off" /><div id="mc-bcc-sug" class="sugbox"></div></div></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">件名</label><input id="mc-subject" class="finput" type="text" /></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">本文</label>
       <div style="display:flex;gap:.4rem;margin-bottom:.4rem;justify-content:space-between;align-items:center;flex-wrap:wrap">
-        <div style="display:flex;gap:.4rem">
+        <div style="display:flex;gap:.4rem;flex-wrap:wrap">
           <button type="button" id="mc-tab-text" class="btn btn-sm btn-g" onclick="mailSetMode('text')">✏️ テキスト</button>
           <button type="button" id="mc-tab-blocks" class="btn btn-sm btn-o" onclick="mailSetMode('blocks')">🧩 ブロック（記事・画像）</button>
+          <button type="button" id="mc-text-art" class="btn btn-sm btn-o" onclick="mailArtForText()">📰 記事を挿入</button>
         </div>
         <button type="button" id="mc-ai-btn" class="btn btn-sm btn-o" onclick="mailAiToggle()" style="border-color:#2d6a4f;color:#2d6a4f;font-weight:700">🤖 AIに相談</button>
       </div>
@@ -406,6 +414,7 @@ async function mailInit() {
     if (!_mailTimer) _mailTimer = setInterval(function () { if (!MAIL.query && MAIL.folder === 'inbox' && !MAIL.pageToken) mailReload(true); }, 90000);
   }
   mailRenderTabs(); mailReload();
+  try { mailContactsFromCache(); mailSuggestBind(); mailContactsBuild(); } catch (e) {}
 }
 function mailRenderTabs() {
   document.getElementById('mail-tabs').innerHTML = MAIL_FOLDERS.map(function (f) {
@@ -561,6 +570,143 @@ function mailForward() {
   var m = r.messages[r.messages.length - 1];
   mailOpenCompose({ title:'➡ 転送', subject: /^fwd:/i.test(r.subject) ? r.subject : 'Fwd: ' + r.subject,
     body: '\n\n---------- 転送メッセージ ----------\n差出人: ' + m.from + '\n日時: ' + mailFmtDate(m.date, true) + '\n件名: ' + r.subject + '\n宛先: ' + m.to + '\n\n' + (m.text || '') });
+}
+
+
+/* ===== 連絡先サジェスト（過去のやりとりから） ===== */
+var CONTACTS = { list: [], built: false, building: false };
+var CONTACTS_KEY = 'ankatsu.mail.contacts.v1';
+function mailParseAddrStr(s){
+  if (!s) return [];
+  return String(s).split(',').map(function (p) {
+    p = p.trim(); if (!p) return null;
+    var m = p.match(/^(.*?)<([^>]+)>$/);
+    if (m) return { name: (m[1] || '').replace(/^"|"$/g, '').trim(), email: m[2].trim().toLowerCase() };
+    if (/^[^@\s]+@[^@\s]+$/.test(p)) return { name: '', email: p.toLowerCase() };
+    return null;
+  }).filter(Boolean);
+}
+function mailContactsFromCache(){
+  try {
+    var c = JSON.parse(localStorage.getItem(CONTACTS_KEY) || 'null');
+    if (c && c.list && c.list.length) { CONTACTS.list = c.list; CONTACTS.built = true; }
+  } catch (e) {}
+}
+async function mailContactsBuild(force){
+  if (CONTACTS.building) return;
+  if (!force && CONTACTS.built) return;
+  CONTACTS.building = true;
+  var map = {}, token = '', pages = 0;
+  var mine = (MAIL.senders || []).map(function (s) { return s.email.toLowerCase(); });
+  var add = function (a) {
+    if (!a.email || mine.indexOf(a.email) >= 0) return;
+    var c = map[a.email] || { email: a.email, name: '', n: 0 };
+    if (a.name && !c.name) c.name = a.name;
+    c.n++; map[a.email] = c;
+  };
+  try {
+    while (pages < 20) {
+      var r = await mailCall({ type: 'mail_list', folder: 'all', alias: '', query: '', pageToken: token || '' });
+      (r.threads || []).forEach(function (t) {
+        mailParseAddrStr(t.from).forEach(add);
+        mailParseAddrStr(t.to).forEach(add);
+        mailParseAddrStr(t.cc).forEach(add);
+      });
+      token = r.nextPageToken || ''; pages++;
+      if (!token) break;
+    }
+  } catch (e) {
+    try {
+      for (var fi = 0; fi < 2; fi++) {
+        var r2 = await mailCall({ type: 'mail_list', folder: ['inbox', 'sent'][fi], alias: '', query: '', pageToken: '' });
+        (r2.threads || []).forEach(function (t) {
+          mailParseAddrStr(t.from).forEach(add);
+          mailParseAddrStr(t.to).forEach(add);
+          mailParseAddrStr(t.cc).forEach(add);
+        });
+      }
+    } catch (e2) {}
+  }
+  CONTACTS.list = Object.keys(map).map(function (k) { return map[k]; })
+    .sort(function (a, b) { return (b.n || 0) - (a.n || 0) || a.email.localeCompare(b.email); });
+  CONTACTS.built = true;
+  try { localStorage.setItem(CONTACTS_KEY, JSON.stringify({ at: Date.now(), list: CONTACTS.list })); } catch (e) {}
+  CONTACTS.building = false;
+}
+function mailSuggestBind(){
+  ['mc-to', 'mc-cc', 'mc-bcc'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (!el || el._sugBound) return;
+    el._sugBound = true;
+    el.addEventListener('input', function () { mailSuggestShow(id); });
+    el.addEventListener('focus', function () { mailSuggestShow(id); });
+    el.addEventListener('blur', function () { setTimeout(function () { mailSuggestHide(id); }, 180); });
+    el.addEventListener('keydown', function (e) {
+      var box = document.getElementById(id + '-sug');
+      if (!box || !box.classList.contains('on')) return;
+      var items = [].slice.call(box.querySelectorAll('.sug'));
+      if (!items.length) return;
+      var cur = items.findIndex(function (x) { return x.classList.contains('sel'); });
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (cur >= 0) items[cur].classList.remove('sel');
+        var n = e.key === 'ArrowDown' ? Math.min(items.length - 1, cur + 1) : Math.max(0, cur - 1);
+        items[n].classList.add('sel');
+        items[n].scrollIntoView({ block: 'nearest' });
+      } else if ((e.key === 'Enter' || e.key === 'Tab') && cur >= 0) {
+        e.preventDefault();
+        mailSuggestPick(id, items[cur].getAttribute('data-name'), items[cur].getAttribute('data-email'));
+      } else if (e.key === 'Escape') {
+        mailSuggestHide(id);
+      }
+    });
+  });
+}
+function mailSuggestHide(id){ var b = document.getElementById(id + '-sug'); if (b) b.classList.remove('on'); }
+function mailSuggestShow(id){
+  var el = document.getElementById(id), box = document.getElementById(id + '-sug');
+  if (!el || !box) return;
+  var parts = el.value.split(','), token = (parts[parts.length - 1] || '').trim().toLowerCase();
+  if (token.length < 1 || !CONTACTS.list.length) { box.classList.remove('on'); return; }
+  var hits = CONTACTS.list.filter(function (c) {
+    var nm = (c.name || '').toLowerCase();
+    return c.email.indexOf(token) === 0 || nm.indexOf(token) === 0 || c.email.indexOf(token) > 0 || nm.indexOf(token) > 0;
+  }).sort(function (a, b) {
+    var ap = a.email.indexOf(token) === 0 ? 0 : 1, bp = b.email.indexOf(token) === 0 ? 0 : 1;
+    return ap - bp || (b.n || 0) - (a.n || 0);
+  }).slice(0, 8);
+  if (!hits.length) { box.classList.remove('on'); return; }
+  box.innerHTML = hits.map(function (c) {
+    return '<div class="sug" data-email="' + escAttr(c.email) + '" data-name="' + escAttr(c.name || '') + '">'
+      + '<span>' + escapeHtml(c.name || c.email) + '</span><small>' + escapeHtml(c.email) + '</small></div>';
+  }).join('');
+  [].forEach.call(box.querySelectorAll('.sug'), function (x) {
+    x.addEventListener('mousedown', function (ev) { ev.preventDefault(); mailSuggestPick(id, x.getAttribute('data-name'), x.getAttribute('data-email')); });
+    x.addEventListener('touchstart', function (ev) { ev.preventDefault(); mailSuggestPick(id, x.getAttribute('data-name'), x.getAttribute('data-email')); }, { passive: false });
+  });
+  box.classList.add('on');
+}
+function mailSuggestPick(id, name, email){
+  var el = document.getElementById(id);
+  var parts = el.value.split(','); parts.pop();
+  var prefix = parts.join(',').trim();
+  var label = name ? name + ' <' + email + '>' : email;
+  el.value = (prefix ? prefix + ', ' : '') + label + ', ';
+  mailSuggestHide(id);
+  el.focus();
+}
+
+/* ===== 記事を本文（テキスト）に挿入 ===== */
+function mailArtForText(){
+  ART.textMode = true;
+  artPickerOpen(-1);
+}
+function mailInsertAtCursor(ta, text){
+  var s = ta.selectionStart || 0, e = ta.selectionEnd || 0;
+  var v = ta.value;
+  ta.value = v.slice(0, s) + text + v.slice(e);
+  ta.selectionStart = ta.selectionEnd = s + text.length;
+  ta.focus();
 }
 
 /* ===== AIに相談（既存のAIプロキシGASを利用） ===== */
@@ -761,7 +907,7 @@ async function aclSave() {
 // ブロックメール（アンカツ専用：記事カード・画像・ボタンをHTMLメールにする）
 // ============================================================
 MAIL.mode = 'text'; MAIL.blocks = [];
-var ART = { list: [], loaded: false, ids: [], target: -1 };
+var ART = { list: [], loaded: false, ids: [], target: -1, textMode: false };
 var BLOCK_LABEL = { heading:'見出し', text:'テキスト', image:'画像', button:'ボタン', articles:'記事', hr:'区切り線' };
 function siteBase() { return 'https://ankatsu-sumoto.com/index.html'; }
 function artUrl(a) { return siteBase() + '#article/' + encodeURIComponent(a.slug || a.id); }
@@ -818,6 +964,7 @@ function mailRenderBlocks() {
 async function artPickerOpen(idx) {
   try { await artLoad(); } catch (e) { toast('記事を読み込めません: ' + e.message, 'error'); return; }
   ART.target = idx;
+  if (idx !== -1) ART.textMode = false;
   var b = idx >= 0 ? MAIL.blocks[idx] : null;
   ART.ids = b ? (b.ids || []).slice() : [];
   document.getElementById('ap-layout').value = (b && b.layout) || 'card';
@@ -847,6 +994,18 @@ function artPickerRender() {
 function artPickerToggle(id) { var i = ART.ids.indexOf(id); if (i >= 0) ART.ids.splice(i, 1); else ART.ids.push(id); artPickerRender(); }
 function artPickerApply() {
   if (!ART.ids.length) { toast('記事を1つ以上選んでください', 'warn'); return; }
+  if (ART.textMode) {
+    var byId = {}; ART.list.forEach(function (a) { byId[a.id] = a; });
+    var txt = ART.ids.map(function (id) {
+      var a = byId[id]; if (!a) return '';
+      return (a.title || '') + '\n' + artUrl(a);
+    }).filter(Boolean).join('\n\n');
+    ART.textMode = false;
+    artPickerClose();
+    mailInsertAtCursor(document.getElementById('mc-body'), (document.getElementById('mc-body').value.trim() ? '\n\n' : '') + txt + '\n');
+    toast('本文に記事を入れました');
+    return;
+  }
   var b = { type: 'articles', ids: ART.ids.slice(), layout: document.getElementById('ap-layout').value, summary: document.getElementById('ap-sum').value };
   if (ART.target >= 0) MAIL.blocks[ART.target] = b; else MAIL.blocks.push(b);
   artPickerClose(); mailRenderBlocks();
