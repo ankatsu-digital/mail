@@ -696,6 +696,52 @@ function mailSuggestPick(id, name, email){
   el.focus();
 }
 
+/* ===== テキスト本文 → HTML（記事はカードに） ===== */
+function mailArtCardHtml(a, url){
+  var thumb = a.thumbnail || a.image || '';
+  var cat = artCat ? artCat(a) : '';
+  var dt = '';
+  try { dt = artDate(a).toLocaleDateString('ja-JP', { year:'numeric', month:'long', day:'numeric' }); } catch (e) {}
+  var meta = [cat, dt].filter(Boolean).join(' ・ ');
+  return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0;border-collapse:separate;width:100%;max-width:520px">'
+    + '<tr><td style="border:1px solid #e5e8ec;border-radius:14px;overflow:hidden;background:#ffffff">'
+    + '<a href="' + escAttr(url) + '" style="text-decoration:none;color:#16201a;display:block">'
+    + (thumb ? '<img src="' + escAttr(thumb) + '" alt="" width="520" style="width:100%;max-width:520px;height:auto;display:block;border:0" />' : '')
+    + '<div style="padding:16px 18px 18px">'
+    + (meta ? '<div style="font-size:11px;letter-spacing:.04em;color:#6b7280;margin-bottom:7px;font-family:\'Noto Sans JP\',sans-serif">' + escapeHtml(meta) + '</div>' : '')
+    + '<div style="font-size:16px;font-weight:700;line-height:1.65;color:#16201a;font-family:\'Noto Sans JP\',sans-serif">' + escapeHtml(a.title || '') + '</div>'
+    + '<div style="margin-top:12px;font-size:12.5px;font-weight:700;color:#1f6f52;font-family:\'Noto Sans JP\',sans-serif">続きを読む →</div>'
+    + '</div></a></td></tr></table>';
+}
+function mailTextToHtml(text){
+  text = String(text || '');
+  var esc = escapeHtml(text);
+  // 記事の「📰 タイトル\nURL」ブロックをカードに置き換える
+  (MAIL.artInserts || []).forEach(function (ins) {
+    var a = null;
+    for (var i = 0; i < ART.list.length; i++) { if (ART.list[i].id === ins.id) { a = ART.list[i]; break; } }
+    if (!a) return;
+    var plain = '📰 ' + (ins.title || '') + '\n' + ins.url;
+    var escPlain = escapeHtml(plain);
+    if (esc.indexOf(escPlain) < 0) return;
+    esc = esc.replace(escPlain, '\u0000CARD' + ins.id + '\u0000');
+  });
+  var paras = esc.split(/\n{2,}/).map(function (blk) {
+    var inner = blk.split('\n').map(function (line) {
+      var m = line.match(/^\u0000CARD(.+)\u0000$/);
+      if (m) {
+        var a2 = null;
+        for (var k = 0; k < ART.list.length; k++) { if (ART.list[k].id === m[1]) { a2 = ART.list[k]; break; } }
+        var ins2 = (MAIL.artInserts || []).filter(function (x) { return x.id === m[1]; })[0] || {};
+        return a2 ? mailArtCardHtml(a2, ins2.url || artUrl(a2)) : '';
+      }
+      return line.replace(/\u0000CARD[^\u0000]*\u0000/g, '');
+    }).join('<br />');
+    return inner.trim() ? '<p style="margin:0 0 16px">' + inner + '</p>' : '';
+  }).join('');
+  return '<div style="font-family:\'Noto Sans JP\',-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif;font-size:15px;line-height:1.9;color:#16201a;max-width:600px">' + paras + '</div>';
+}
+
 /* ===== 記事を本文（テキスト）に挿入 ===== */
 function mailArtForText(){
   ART.textMode = true;
@@ -823,8 +869,11 @@ async function mailSendNow() {
   try {
     var atts = await Promise.all(MAIL.files.map(mailReadFile));
     var blk = MAIL.mode === 'blocks';
+    var htmlOut = '';
+    if (blk) htmlOut = mailBuildHtml();
+    else { try { await artLoad(); } catch (e) {} htmlOut = mailTextToHtml(g('body')); }
     await mailCall({ type:'mail_send', from:g('from'), to:g('to'), cc:g('cc'), bcc:g('bcc'), subject:g('subject'),
-      body: blk ? mailBuildText() : g('body'), html: blk ? mailBuildHtml() : '',
+      body: blk ? mailBuildText() : g('body'), html: htmlOut,
       attachments:atts, replyToThreadId:MAIL.replyThreadId });
     toast('送信しました 📤'); mailCloseCompose();
     if (MAIL.folder === 'sent' || MAIL.replyThreadId) mailReload(true);
@@ -906,7 +955,7 @@ async function aclSave() {
 // ============================================================
 // ブロックメール（アンカツ専用：記事カード・画像・ボタンをHTMLメールにする）
 // ============================================================
-MAIL.mode = 'text'; MAIL.blocks = [];
+MAIL.mode = 'text'; MAIL.blocks = []; MAIL.artInserts = MAIL.artInserts || [];
 var ART = { list: [], loaded: false, ids: [], target: -1, textMode: false };
 var BLOCK_LABEL = { heading:'見出し', text:'テキスト', image:'画像', button:'ボタン', articles:'記事', hr:'区切り線' };
 function siteBase() { return 'https://ankatsu-sumoto.com/'; }
@@ -998,7 +1047,8 @@ function artPickerApply() {
     var byId = {}; ART.list.forEach(function (a) { byId[a.id] = a; });
     var txt = ART.ids.map(function (id) {
       var a = byId[id]; if (!a) return '';
-      return (a.title || '') + '\n' + artUrl(a);
+      MAIL.artInserts.push({ id: a.id, title: a.title || '', url: artUrl(a) });
+      return '📰 ' + (a.title || '') + '\n' + artUrl(a);
     }).filter(Boolean).join('\n\n');
     ART.textMode = false;
     artPickerClose();
