@@ -698,19 +698,16 @@ function mailSuggestPick(id, name, email){
 
 /* ===== テキスト本文 → HTML（記事はカードに） ===== */
 function mailArtCardHtml(a, url){
-  var thumb = a.thumbnail || a.image || '';
   var cat = artCat ? artCat(a) : '';
   var dt = '';
   try { dt = artDate(a).toLocaleDateString('ja-JP', { year:'numeric', month:'long', day:'numeric' }); } catch (e) {}
-  var meta = [cat, dt].filter(Boolean).join(' ・ ');
+  var meta = [cat, dt].filter(Boolean).join('　・　');
   return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0;border-collapse:separate;width:100%;max-width:520px">'
-    + '<tr><td style="border:1px solid #e5e8ec;border-radius:14px;overflow:hidden;background:#ffffff">'
+    + '<tr><td style="border:1px solid #e6e9ed;border-left:3px solid #1f6f52;border-radius:4px 14px 14px 4px;background:#fbfcfb;padding:16px 18px 17px">'
     + '<a href="' + escAttr(url) + '" style="text-decoration:none;color:#16201a;display:block">'
-    + (thumb ? '<img src="' + escAttr(thumb) + '" alt="" width="520" style="width:100%;max-width:520px;height:auto;display:block;border:0" />' : '')
-    + '<div style="padding:16px 18px 18px">'
-    + (meta ? '<div style="font-size:11px;letter-spacing:.04em;color:#6b7280;margin-bottom:7px;font-family:\'Noto Sans JP\',sans-serif">' + escapeHtml(meta) + '</div>' : '')
-    + '<div style="font-size:16px;font-weight:700;line-height:1.65;color:#16201a;font-family:\'Noto Sans JP\',sans-serif">' + escapeHtml(a.title || '') + '</div>'
-    + '<div style="margin-top:12px;font-size:12.5px;font-weight:700;color:#1f6f52;font-family:\'Noto Sans JP\',sans-serif">続きを読む →</div>'
+    + (meta ? '<div style="font-size:11px;letter-spacing:.05em;color:#78838f;margin-bottom:8px;font-family:\'Noto Sans JP\',sans-serif">' + escapeHtml(meta) + '</div>' : '')
+    + '<div style="font-size:16.5px;font-weight:700;line-height:1.7;color:#16201a;letter-spacing:.01em;font-family:\'Noto Sans JP\',sans-serif">' + escapeHtml(a.title || '') + '</div>'
+    + '<div style="margin-top:12px;font-size:12.5px;font-weight:700;color:#1f6f52;font-family:\'Noto Sans JP\',sans-serif">記事を読む　→</div>'
     + '</div></a></td></tr></table>';
 }
 function mailTextToHtml(text){
