@@ -202,6 +202,10 @@
     #mail-compose-modal .mbox{max-width:100%;max-height:100vh;height:100vh;border-radius:0;padding:1.1rem 1rem 6rem}
     #mail-compose-modal .macts{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.97);border-top:1px solid #e7ebe9;padding:.7rem .9rem calc(.7rem + env(safe-area-inset-bottom));margin:0;justify-content:space-between}
     #mail-compose-modal .macts .btn{flex:1}
+    #mc-toolrow{flex-wrap:nowrap!important;overflow-x:auto;padding-bottom:2px}
+    #mc-toolrow > div{flex-wrap:nowrap}
+    #mc-toolrow .btn{white-space:nowrap}
+    #mail-compose-modal .mbox > div:first-child{position:sticky;top:0;background:#fff;z-index:5;padding-bottom:.5rem}
     #mc-preview-body *{max-width:100%!important}
     #mc-preview-body img{max-width:100%;height:auto}
   }
@@ -278,14 +282,14 @@
 <!-- 作成モーダル -->
 <div class="mback" id="mail-compose-modal">
   <div class="mbox" style="max-width:640px;max-height:92vh;overflow-y:auto">
-    <h3 id="mc-title">✏️ メール作成</h3>
+    <div style="display:flex;align-items:center;gap:.6rem;margin-bottom:1rem"><h3 id="mc-title" style="flex:1;margin:0">✏️ メール作成</h3><button type="button" onclick="mailCloseCompose()" title="閉じる" style="width:34px;height:34px;border-radius:50%;background:#f1f3f2;color:#4b5b53;font-size:1rem">✕</button></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">差出人</label><select id="mc-from" class="fselect"></select></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">宛先 <span class="req">*</span></label><div class="sugwrap"><input id="mc-to" class="finput" type="text" placeholder="カンマ区切りで複数可" autocomplete="off" /><div id="mc-to-sug" class="sugbox"></div></div><span class="fhint">1文字で候補が出ます（過去のやりとりから）</span></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">Cc</label><div class="sugwrap"><input id="mc-cc" class="finput" type="text" autocomplete="off" /><div id="mc-cc-sug" class="sugbox"></div></div></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">Bcc</label><div class="sugwrap"><input id="mc-bcc" class="finput" type="text" autocomplete="off" /><div id="mc-bcc-sug" class="sugbox"></div></div></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">件名</label><input id="mc-subject" class="finput" type="text" /></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">本文</label>
-      <div style="display:flex;gap:.4rem;margin-bottom:.4rem;justify-content:space-between;align-items:center;flex-wrap:wrap">
+      <div id="mc-toolrow" style="display:flex;gap:.4rem;margin-bottom:.4rem;justify-content:space-between;align-items:center;flex-wrap:wrap">
         <div style="display:flex;gap:.4rem;flex-wrap:wrap">
           <button type="button" id="mc-tab-text" class="btn btn-sm btn-g" onclick="mailSetMode('text')">✏️ テキスト</button>
           <button type="button" id="mc-tab-blocks" class="btn btn-sm btn-o" onclick="mailSetMode('blocks')">🧩 ブロック（記事・画像）</button>
