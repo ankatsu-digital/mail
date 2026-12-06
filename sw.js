@@ -1,4 +1,4 @@
-const CACHE = 'ankatsu-mail-v1';
+const CACHE = 'ankatsu-mail-v2';
 const ASSETS = ['/', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'icon.svg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
