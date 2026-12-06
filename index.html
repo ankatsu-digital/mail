@@ -909,7 +909,7 @@ async function aclSave() {
 MAIL.mode = 'text'; MAIL.blocks = [];
 var ART = { list: [], loaded: false, ids: [], target: -1, textMode: false };
 var BLOCK_LABEL = { heading:'見出し', text:'テキスト', image:'画像', button:'ボタン', articles:'記事', hr:'区切り線' };
-function siteBase() { return 'https://ankatsu-sumoto.com/index.html'; }
+function siteBase() { return 'https://ankatsu-sumoto.com/'; }
 function artUrl(a) { return siteBase() + '#article/' + encodeURIComponent(a.slug || a.id); }
 function artDate(a) { try { return a.createdAt.toDate(); } catch (e) { return new Date(a.createdAt || 0); } }
 function artCat(a) { return (Array.isArray(a.categories) && a.categories[0]) || a.category || ''; }
