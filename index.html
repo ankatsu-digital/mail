@@ -232,12 +232,14 @@
           <button type="button" id="mc-tab-text" class="btn btn-sm btn-g" onclick="mailSetMode('text')">✏️ テキスト</button>
           <button type="button" id="mc-tab-blocks" class="btn btn-sm btn-o" onclick="mailSetMode('blocks')">🧩 ブロック（記事・画像）</button>
           <button type="button" id="mc-text-art" class="btn btn-sm btn-o" onclick="mailArtForText()">📰 記事を挿入</button>
+          <button type="button" id="mc-text-preview" class="btn btn-sm btn-o" onclick="mailTextPreview()">👁 プレビュー</button>
         </div>
         <button type="button" id="mc-ai-btn" class="btn btn-sm btn-o" onclick="mailAiToggle()" style="border-color:#2d6a4f;color:#2d6a4f;font-weight:700">🤖 AIに相談</button>
       </div>
       <div id="mc-text-wrap">
         <textarea id="mc-body" class="finput" style="min-height:220px;resize:vertical;width:100%"></textarea>
         <span class="fhint">署名は自動で付きます（Ctrl+Enter で送信）</span>
+        <iframe id="mc-html-preview" style="display:none;width:100%;height:340px;border:1px solid var(--border);border-radius:12px;margin-top:.6rem;background:#fff"></iframe>
       </div>
       <div id="mc-ai" style="display:none;border:1px solid var(--border);border-radius:var(--r);padding:.75rem;margin-top:.5rem;background:#f7faf8">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.45rem">
@@ -694,6 +696,15 @@ function mailSuggestPick(id, name, email){
   el.value = (prefix ? prefix + ', ' : '') + label + ', ';
   mailSuggestHide(id);
   el.focus();
+}
+
+async function mailTextPreview(){
+  try { await artLoad(); } catch (e) {}
+  var f = document.getElementById('mc-html-preview');
+  if (f.style.display === 'block') { f.style.display = 'none'; return; }
+  var html = mailTextToHtml(document.getElementById('mc-body').value);
+  f.srcdoc = '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:8px 4px">' + html + '</body></html>';
+  f.style.display = 'block';
 }
 
 /* ===== テキスト本文 → HTML（記事はカードに） ===== */
