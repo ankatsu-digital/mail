@@ -220,13 +220,36 @@
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">Bcc</label><input id="mc-bcc" class="finput" type="text" /></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">件名</label><input id="mc-subject" class="finput" type="text" /></div>
     <div class="frow" style="margin-bottom:.6rem"><label class="flabel">本文</label>
-      <div style="display:flex;gap:.4rem;margin-bottom:.4rem">
-        <button type="button" id="mc-tab-text" class="btn btn-sm btn-g" onclick="mailSetMode('text')">✏️ テキスト</button>
-        <button type="button" id="mc-tab-blocks" class="btn btn-sm btn-o" onclick="mailSetMode('blocks')">🧩 ブロック（記事・画像）</button>
+      <div style="display:flex;gap:.4rem;margin-bottom:.4rem;justify-content:space-between;align-items:center;flex-wrap:wrap">
+        <div style="display:flex;gap:.4rem">
+          <button type="button" id="mc-tab-text" class="btn btn-sm btn-g" onclick="mailSetMode('text')">✏️ テキスト</button>
+          <button type="button" id="mc-tab-blocks" class="btn btn-sm btn-o" onclick="mailSetMode('blocks')">🧩 ブロック（記事・画像）</button>
+        </div>
+        <button type="button" id="mc-ai-btn" class="btn btn-sm btn-o" onclick="mailAiToggle()" style="border-color:#2d6a4f;color:#2d6a4f;font-weight:700">🤖 AIに相談</button>
       </div>
       <div id="mc-text-wrap">
         <textarea id="mc-body" class="finput" style="min-height:220px;resize:vertical;width:100%"></textarea>
         <span class="fhint">署名は自動で付きます（Ctrl+Enter で送信）</span>
+      </div>
+      <div id="mc-ai" style="display:none;border:1px solid var(--border);border-radius:var(--r);padding:.75rem;margin-top:.5rem;background:#f7faf8">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.45rem">
+          <strong style="font-size:.82rem">🤖 AIに相談</strong>
+          <button type="button" class="btn btn-o btn-sm" onclick="mailAiToggle()">閉じる</button>
+        </div>
+        <p style="font-size:.72rem;color:var(--muted);margin:0 0 .5rem;line-height:1.7" id="mc-ai-ctx">返信中のメールの内容と下書きをAIに渡して、返信文を作ったり相談できます。</p>
+        <div style="display:flex;gap:.3rem;flex-wrap:wrap;margin-bottom:.45rem">
+          <button type="button" class="btn btn-o btn-sm" onclick="mailAiChip('丁寧な返信にして')">丁寧に</button>
+          <button type="button" class="btn btn-o btn-sm" onclick="mailAiChip('短く簡潔に')">短く</button>
+          <button type="button" class="btn btn-o btn-sm" onclick="mailAiChip('丁寧にお断りする返信にして')">お断り</button>
+          <button type="button" class="btn btn-o btn-sm" onclick="mailAiChip('日程を調整したい旨を伝えて、候補日を尋ねる返信にして')">日程調整</button>
+          <button type="button" class="btn btn-o btn-sm" onclick="mailAiChip('お礼を伝える返信にして')">お礼</button>
+        </div>
+        <textarea id="mc-ai-instr" class="finput" style="width:100%;min-height:64px" placeholder="例：来週の打ち合わせをお願いしたい／今回は見送りたい、など"></textarea>
+        <div style="display:flex;gap:.4rem;margin-top:.45rem;flex-wrap:wrap">
+          <button type="button" class="btn btn-g btn-sm" id="mc-ai-run" onclick="mailAiAsk('reply')">✍️ 返信文を作る</button>
+          <button type="button" class="btn btn-o btn-sm" onclick="mailAiAsk('chat')">💬 相談する</button>
+        </div>
+        <div id="mc-ai-out" style="font-size:.8rem;line-height:1.85;margin-top:.55rem"></div>
       </div>
       <div id="mc-blocks-wrap" style="display:none">
         <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
@@ -538,6 +561,95 @@ function mailForward() {
   var m = r.messages[r.messages.length - 1];
   mailOpenCompose({ title:'➡ 転送', subject: /^fwd:/i.test(r.subject) ? r.subject : 'Fwd: ' + r.subject,
     body: '\n\n---------- 転送メッセージ ----------\n差出人: ' + m.from + '\n日時: ' + mailFmtDate(m.date, true) + '\n件名: ' + r.subject + '\n宛先: ' + m.to + '\n\n' + (m.text || '') });
+}
+
+/* ===== AIに相談（既存のAIプロキシGASを利用） ===== */
+var AI_PROXY_URL = 'https://script.google.com/macros/s/AKfycbyvUYswr3gn2HKtRBJAiddUIX9sHAS1w_2Dh2ptKczmvFs2cHd2h1jBpms0BKgqhatSVA/exec';
+function mailAiToggle(){
+  var p = document.getElementById('mc-ai'); if (!p) return;
+  var open = p.style.display === 'block';
+  p.style.display = open ? 'none' : 'block';
+  var b = document.getElementById('mc-ai-btn');
+  if (b) b.className = open ? 'btn btn-sm btn-o' : 'btn btn-sm btn-g';
+  if (!open) setTimeout(function(){ document.getElementById('mc-ai-instr').focus(); }, 60);
+}
+function mailAiChip(t){ var i = document.getElementById('mc-ai-instr'); i.value = t; i.focus(); }
+function mailAiContextText(){
+  var subject = (document.getElementById('mc-subject') || {}).value || '';
+  var body = (document.getElementById('mc-body') || {}).value || '';
+  var lines = [];
+  if (MAIL.curData && MAIL.curData.messages && MAIL.curData.messages.length) {
+    var r = MAIL.curData, m = r.messages[r.messages.length - 1];
+    lines.push('【返信対象のメール】');
+    lines.push('差出人: ' + (m.from || ''));
+    lines.push('件名: ' + (r.subject || subject));
+    lines.push('本文:');
+    lines.push(String(m.text || '').slice(0, 2500));
+  } else if (subject) {
+    lines.push('【作っているメール】');
+    lines.push('件名: ' + subject);
+    if (body) { lines.push('いまの下書き:'); lines.push(body.slice(0, 1500)); }
+  }
+  return lines.join('\n');
+}
+async function mailAiAsk(kind){
+  var out = document.getElementById('mc-ai-out');
+  var btn = document.getElementById('mc-ai-run');
+  var instr = (document.getElementById('mc-ai-instr').value || '').trim();
+  var body = (document.getElementById('mc-body').value || '');
+  var ctx = mailAiContextText();
+  if (!ctx) ctx = '（メール本文なし。新規作成のメールです）';
+  var prompt;
+  if (kind === 'reply') {
+    prompt = 'あなたはメール返信のアシスタントです。次のメールに対する返信文を日本語で書いてください。\n\n'
+      + ctx + '\n\n【いまの下書き】\n' + (body.trim() ? body.slice(0, 2000) : '（なし）')
+      + '\n\n【指示】\n' + (instr || '自然で丁寧な返信')
+      + '\n\nルール: 返信本文だけを出力（件名・宛名・署名・前置き・説明は書かない）。400字以内。メールに書かれていない予定・金額・人名を作らない。不明な点は「確認のうえ改めてご連絡します」と書く。';
+  } else {
+    prompt = 'あなたはメール対応の相談相手です。次のメールについて、どう返すのが良いか簡潔で実務的なアドバイスをください。\n\n'
+      + ctx + '\n\n【いまの下書き】\n' + (body.trim() ? body.slice(0, 2000) : '（なし）')
+      + '\n\n【相談】\n' + (instr || 'どう返すのが良いか')
+      + '\n\n日本語で、300字以内。結論から書き、必要なら箇条書きを使ってよい。';
+  }
+  if (!AI_PROXY_URL) { out.textContent = 'AIのURLが未設定です'; return; }
+  out.innerHTML = '<span style="color:var(--muted)">考えています…</span>';
+  if (btn) btn.disabled = true;
+  try {
+    var res = await fetch(AI_PROXY_URL, { method: 'POST', body: JSON.stringify({ prompt: prompt }) });
+    var data = await res.json();
+    if (data.error) {
+      var er = data.error;
+      throw new Error(typeof er === 'string' ? er : (er.message || JSON.stringify(er)));
+    }
+    var cand = (data.candidates && data.candidates[0]) || {};
+    var text = ((cand.content && cand.content.parts) || []).map(function (p) { return p.text || ''; }).join('').trim();
+    if (!text) throw new Error('AIから返事がありませんでした');
+    MAIL.aiText = text;
+    var btns = kind === 'reply'
+      ? '<button type="button" class="btn btn-g btn-sm" onclick="mailAiInsert()">本文に入れる</button>'
+      : '';
+    out.innerHTML = '<div style="white-space:pre-wrap;background:#fff;border:1px solid var(--border);border-radius:10px;padding:.6rem .7rem">' + escapeHtml(text) + '</div>'
+      + '<div style="display:flex;gap:.4rem;margin-top:.45rem;flex-wrap:wrap">' + btns
+      + '<button type="button" class="btn btn-o btn-sm" onclick="mailAiCopy()">コピー</button>'
+      + '<button type="button" class="btn btn-o btn-sm" onclick="mailAiAsk(\'' + kind + '\')">やり直す</button></div>';
+  } catch (e) {
+    out.innerHTML = '<span style="color:#b3261e">AIエラー: ' + escapeHtml(String(e.message || e)) + '</span>';
+  }
+  if (btn) btn.disabled = false;
+}
+function mailAiInsert(){
+  if (!MAIL.aiText) return;
+  if (document.getElementById('mc-blocks-wrap').style.display !== 'none') mailSetMode('text');
+  var b = document.getElementById('mc-body');
+  var cur = b.value || '';
+  b.value = MAIL.aiText + (cur.trim() ? '\n\n' + cur.replace(/^\n+/, '') : '');
+  b.focus();
+  toast('本文に入れました');
+}
+function mailAiCopy(){
+  if (!MAIL.aiText) return;
+  try { navigator.clipboard.writeText(MAIL.aiText); toast('コピーしました'); }
+  catch (e) { toast('コピーできませんでした', 'warn'); }
 }
 
 function mailAddFiles(list) { Array.prototype.forEach.call(list, function (f) { MAIL.files.push(f); }); mailRenderChips(); }
