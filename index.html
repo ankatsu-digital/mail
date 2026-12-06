@@ -719,7 +719,7 @@ function mailArtCardHtml(a, url, layout, sum){
   var desc = '';
   if (sum && sum !== '0' && typeof artPlain === 'function') {
     var t = artPlain(a);
-    var n = sum === 'full' ? 200 : parseInt(sum, 10) || 80;
+    var n = sum === 'full' ? 200 : Math.min(parseInt(sum, 10) || 80, layout === 'row' ? 64 : 200);
     if (t) desc = t.length > n ? t.slice(0, n) + '…' : t;
   }
   var wrapOpen = '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0;border-collapse:separate;width:100%;max-width:560px"><tr><td style="border:1px solid #e6e9ed;border-radius:14px;overflow:hidden;background:#ffffff">';
@@ -728,8 +728,8 @@ function mailArtCardHtml(a, url, layout, sum){
 
   if (layout === 'row') {
     var left = '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
-      + '<td width="146" valign="middle" align="center" style="width:146px;background:#f6f8f7;padding:12px">'
-      + (thumb ? '<img src="' + escAttr(thumb) + '" alt="' + escAttr(a.title || '') + '" width="122" style="width:122px;height:auto;display:block;border:0;border-radius:8px" />' : '')
+      + '<td width="172" valign="middle" align="center" style="width:172px;background:#f6f8f7;padding:10px">'
+      + (thumb ? '<img src="' + escAttr(thumb) + '" alt="' + escAttr(a.title || '') + '" width="152" style="width:152px;height:auto;display:block;border:0;border-radius:8px" />' : '')
       + '</td>'
       + '<td valign="middle" style="padding:14px 16px 14px 14px">'
       + '<div style="font-size:11px;font-weight:700;color:#1f6f52;letter-spacing:.04em;margin-bottom:6px;' + font + '">🔗 ' + escapeHtml(cat || '関連記事') + '</div>'
