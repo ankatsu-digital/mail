@@ -443,9 +443,13 @@ if (window._auth) startAuth(); else document.addEventListener('fb-ready', startA
 // メール（Gmail API / GAS経由）
 // ============================================================
 var MAIL = { folder:'inbox', alias:'', query:'', threads:[], pageToken:'', senders:[], primary:'',
-             cur:null, curData:null, ready:false, replyThreadId:'', files:[], unread:0 };
+             cur:null, curData:null, ready:false, replyThreadId:'', files:[], unread:0, coolUntil:0 };
 var MAIL_FOLDERS = [['inbox','📥 受信'],['unread','🔵 未読'],['starred','⭐ スター'],['sent','📤 送信済み'],['all','🗂 すべて'],['spam','🚫 迷惑'],['trash','🗑 ゴミ箱']];
 
+// Gmail API のクォータ超過を識別する（"Quota exceeded" / 429 / rate limit）
+function mailIsQuotaErr(msg) {
+  return /quota|rate.?limit|429|too many requests|units per minute/i.test(String(msg || ''));
+}
 async function mailCall(payload) {
   var user = window._auth && window._auth.currentUser;
   if (!user) throw new Error('ログインしてください');
@@ -454,8 +458,20 @@ async function mailCall(payload) {
     body: JSON.stringify(Object.assign({ idToken: idToken }, payload)) });
   var json;
   try { json = await res.json(); } catch (e) { throw new Error('GASの応答を読めません（doPostへの組み込みと再デプロイを確認してください）'); }
-  if (!json.ok) throw new Error(json.error || '失敗しました');
+  if (!json.ok) {
+    var err = new Error(json.error || '失敗しました');
+    if (mailIsQuotaErr(json.error)) {
+      err.quota = true;
+      // サーバー側のGmailクォータが回復するまで少し待つ
+      MAIL.coolUntil = Date.now() + 45000;
+    }
+    throw err;
+  }
   return json;
+}
+function mailErrText(e) {
+  if (e && e.quota) return 'Gmailの利用制限（1分あたりの上限）に達しました。少し待ってから、もう一度お試しください。';
+  return (e && e.message) ? e.message : '読み込めませんでした';
 }
 
 function mailAddr(from) { var x = /<([^>]+)>/.exec(from||''); return (x ? x[1] : (from||'')).trim(); }
@@ -481,8 +497,13 @@ async function mailInit() {
       document.getElementById('acl-setup-banner').style.display = (MAIL.manager && MAIL.setup) ? 'block' : 'none';
       document.getElementById('compose-btn').style.display = MAIL.canSend ? '' : 'none';
       MAIL.ready = true;
-    } catch (e) { toast('メール設定の取得に失敗: ' + e.message, 'error'); document.getElementById('mail-list').innerHTML = '<div class="etbl" style="color:var(--red)">' + escapeHtml(e.message) + '</div>'; return; }
-    if (!_mailTimer) _mailTimer = setInterval(function () { if (!MAIL.query && MAIL.folder === 'inbox' && !MAIL.pageToken) mailReload(true); }, 90000);
+    } catch (e) { toast('メール設定の取得に失敗: ' + mailErrText(e), 'error'); document.getElementById('mail-list').innerHTML = '<div class="etbl" style="color:var(--red)">' + escapeHtml(mailErrText(e)) + '</div>'; return; }
+    if (!_mailTimer) _mailTimer = setInterval(function () {
+      // 画面を見ていないとき・クォータ待ちのときは自動更新しない
+      if (document.hidden) return;
+      if (MAIL.coolUntil && Date.now() < MAIL.coolUntil) return;
+      if (!MAIL.query && MAIL.folder === 'inbox' && !MAIL.pageToken) mailReload(true);
+    }, 180000);
   }
   mailRenderTabs(); mailReload();
   try { mailContactsFromCache(); mailSuggestBind(); mailContactsBuild(); } catch (e) {}
@@ -509,7 +530,10 @@ async function mailLoadMore(silent) {
     MAIL.unread = r.unreadInbox;
     document.getElementById('sb-mail').innerHTML = r.unreadInbox ? '<span class="nbadge">' + r.unreadInbox + '</span>' : '';
     mailRenderTabs(); mailRenderList();
-  } catch (e) { if (!silent) document.getElementById('mail-list').innerHTML = '<div class="etbl" style="color:var(--red)">' + escapeHtml(e.message) + '</div>'; }
+  } catch (e) {
+    if (!silent) document.getElementById('mail-list').innerHTML = '<div class="etbl" style="color:var(--red)">' + escapeHtml(mailErrText(e))
+      + (e && e.quota ? '<div style="margin-top:.6rem"><button class="btn btn-o btn-sm" onclick="mailReload()">再読み込み</button></div>' : '') + '</div>';
+  }
 }
 
 function mailRenderList() {
@@ -532,13 +556,26 @@ async function mailOpen(id) {
   MAIL.cur = id; mailRenderList();
   document.getElementById('ml').classList.add('reading');
   var v = document.getElementById('mail-view');
+  var cached = (MAIL.tcache = MAIL.tcache || {})[id];
+  if (cached && Date.now() - cached.at < 60000) { MAIL.curData = cached.data; mailRenderThread(cached.data); return; }
   v.innerHTML = '<div class="etbl">読み込み中…</div>';
   try {
     var r = await mailCall({ type:'mail_get', threadId:id });
     MAIL.curData = r;
-    var th = MAIL.threads.find(function (t) { return t.id === id; });
-    if (th && th.unread) { th.unread = false; MAIL.unread = Math.max(0, MAIL.unread - 1); mailRenderTabs(); mailRenderList(); }
+    (MAIL.tcache = MAIL.tcache || {})[id] = { at: Date.now(), data: r };
+    mailRenderThread(r);
+  } catch (e) {
+    v.innerHTML = '<button class="btn btn-o btn-sm ml-back" onclick="mailBack()">← 一覧へ</button>'
+      + '<div class="etbl" style="color:var(--red)">' + escapeHtml(mailErrText(e))
+      + '<div style="margin-top:.6rem"><button class="btn btn-o btn-sm" onclick="mailOpen(\'' + id + '\')">再読み込み</button></div></div>';
+  }
+}
+function mailRenderThread(r) {
+  var v = document.getElementById('mail-view');
+  try {
     var n = r.messages.length, inTrash = MAIL.folder === 'trash';
+    var th = MAIL.threads.find(function (t) { return t.id === MAIL.cur; });
+    if (th && th.unread) { th.unread = false; MAIL.unread = Math.max(0, MAIL.unread - 1); mailRenderTabs(); mailRenderList(); }
     v.innerHTML = '<button class="btn btn-o btn-sm ml-back" onclick="mailBack()">← 一覧へ</button>'
       + '<h3 style="font-size:1.05rem;font-weight:700;margin-bottom:.75rem">' + escapeHtml(r.subject || '(件名なし)') + '</h3>'
       + '<div class="acts" style="margin-bottom:1rem">'
@@ -667,43 +704,50 @@ function mailContactsFromCache(){
 async function mailContactsBuild(force){
   if (CONTACTS.building) return;
   if (!force && CONTACTS.built) return;
+  // クォータ超過直後はしばらく再試行しない（連打でGmailの上限を焼き切らないため）
+  var cd = 0;
+  try { cd = Number(localStorage.getItem(CONTACTS_KEY + '.cool') || 0); } catch (e) {}
+  if (!force && cd && Date.now() < cd) return;
   CONTACTS.building = true;
-  var map = {}, token = '', pages = 0;
+  var map = {}, token = '', pages = 0, quotaHit = false;
   var mine = (MAIL.senders || []).map(function (s) { return s.email.toLowerCase(); });
+  (CONTACTS.list || []).forEach(function (c) { if (c && c.email) map[c.email] = { email: c.email, name: c.name || '', n: c.n || 0 }; });
   var add = function (a) {
     if (!a.email || mine.indexOf(a.email) >= 0) return;
     var c = map[a.email] || { email: a.email, name: '', n: 0 };
     if (a.name && !c.name) c.name = a.name;
     c.n++; map[a.email] = c;
   };
+  var eat = function (list) {
+    (list || []).forEach(function (t) {
+      mailParseAddrStr(t.from).forEach(add);
+      mailParseAddrStr(t.to).forEach(add);
+      mailParseAddrStr(t.cc).forEach(add);
+    });
+  };
+  // すでに一覧に読み込んだ分はすぐ使う（追加のAPI呼び出しなし）
+  eat(MAIL.threads);
   try {
-    while (pages < 20) {
+    // 追加で読むのは2ページまで（従来は最大20ページ＝Gmailクォータを一気に消費していた）
+    while (pages < 2) {
       var r = await mailCall({ type: 'mail_list', folder: 'all', alias: '', query: '', pageToken: token || '' });
-      (r.threads || []).forEach(function (t) {
-        mailParseAddrStr(t.from).forEach(add);
-        mailParseAddrStr(t.to).forEach(add);
-        mailParseAddrStr(t.cc).forEach(add);
-      });
+      eat(r.threads);
       token = r.nextPageToken || ''; pages++;
       if (!token) break;
     }
   } catch (e) {
-    try {
-      for (var fi = 0; fi < 2; fi++) {
-        var r2 = await mailCall({ type: 'mail_list', folder: ['inbox', 'sent'][fi], alias: '', query: '', pageToken: '' });
-        (r2.threads || []).forEach(function (t) {
-          mailParseAddrStr(t.from).forEach(add);
-          mailParseAddrStr(t.to).forEach(add);
-          mailParseAddrStr(t.cc).forEach(add);
-        });
-      }
-    } catch (e2) {}
+    if (e && e.quota) quotaHit = true;
   }
-  CONTACTS.list = Object.keys(map).map(function (k) { return map[k]; })
-    .sort(function (a, b) { return (b.n || 0) - (a.n || 0) || a.email.localeCompare(b.email); });
-  CONTACTS.built = true;
-  try { localStorage.setItem(CONTACTS_KEY, JSON.stringify({ at: Date.now(), list: CONTACTS.list })); } catch (e) {}
+  if (!CONTACTS.list.length || quotaHit) {
+    CONTACTS.list = Object.keys(map).map(function (k) { return map[k]; })
+      .sort(function (a, b) { return (b.n || 0) - (a.n || 0) || a.email.localeCompare(b.email); });
+    CONTACTS.built = CONTACTS.list.length > 0;
+  }
   CONTACTS.building = false;
+  try {
+    if (quotaHit) localStorage.setItem(CONTACTS_KEY + '.cool', String(Date.now() + 30 * 60 * 1000));
+    if (CONTACTS.list.length) localStorage.setItem(CONTACTS_KEY, JSON.stringify({ at: Date.now(), list: CONTACTS.list }));
+  } catch (e) {}
 }
 function mailSuggestBind(){
   ['mc-to', 'mc-cc', 'mc-bcc'].forEach(function (id) {
